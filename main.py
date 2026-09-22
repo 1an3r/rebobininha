@@ -349,7 +349,7 @@ if __name__ == "__main__":
                 await ctx.send("Não há nada tocando no momento.")
                 return
             ctx.voice_client.stop()
-            await ctx.send(f"Pulando: **{ctx.bot.current_song['title']}** ({ctx.bot.current_song['duration']})")
+            await ctx.send(f"Pulando: **{ctx.bot.current_song['title']}** ({format_time(ctx.bot.current_song['duration'])})")
 
         @bot.hybrid_command(name="pop", description="Tira uma música da fila (aceita um índice da fila como argumento)")
         async def pop(ctx: commands.Context, idx: int):
