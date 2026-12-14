@@ -7,6 +7,7 @@ import dotenv
 import os
 import logging
 import yt_dlp
+from yt_dlp.networking.impersonate import ImpersonateTarget
 from collections import deque
 
 dotenv.load_dotenv(".env")
@@ -14,15 +15,11 @@ TOKEN = os.getenv("DISCORD_TOKEN") or "DISCORD_TOKEN"   # In case there isn't a 
 GUILD_TOKEN = os.getenv("GUILD_TOKEN") or "GUILD_TOKEN" # Same as above
 GUILD = discord.Object(id=GUILD_TOKEN)
 discord.utils.setup_logging(root=True)
+logging.getLogger("discord.voice_state").setLevel(logging.DEBUG)
+logging.getLogger("discord.voice_client").setLevel(logging.DEBUG)
+logging.getLogger("discord.player").setLevel(logging.DEBUG)
 logger = logging.getLogger("Rebobininha")
 logger.setLevel(logging.DEBUG)
-
-FFMPEG_OPTIONS = {
-    'before_options': ( '-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 '
-                        '-user_agent "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"'
-),
-    'options': '-vn',
-}
 
 FLAT_YTDL_OPTIONS = {
     'extract_flat': True,
@@ -33,14 +30,12 @@ FLAT_YTDL_OPTIONS = {
 STREAM_YTDL_OPTIONS = {
     'extract_flat': False,
     'skip_download': True,
-    'quiet': True,
+    'quiet': False,
     'noplaylist': True,
     'format': 'bestaudio/best',
-    'extractor_args': {
-        'youtube': {
-            'player_client': ['android', 'ios   '],
-        }
-    }
+    'js_runtimes':{'deno':{}},
+    'remote_components': ['ejs:github'],
+    'impersonate': ImpersonateTarget('chrome'),
 }
 
 URL_REGEX = re.compile(
@@ -91,7 +86,7 @@ def extract_url_stream(url: str):
     info_dict = ytdl_stream.extract_info(url, download=False) or {}
     if "entries" in info_dict:
         info_dict = info_dict["entries"][0]
-    return info_dict['url']
+    return info_dict['url'], info_dict.get("http_headers", {})
 
 def extract_metadata(query: str):
     """
@@ -166,8 +161,18 @@ async def play_next(voice_client: discord.VoiceClient, song_queue: deque, ctx: c
     try:
         next_song = song_queue.popleft()
         ctx.bot.current_song = next_song
-        next_song_stream_url = await asyncio.to_thread(extract_url_stream, next_song['url'])
-        audio_source = discord.FFmpegPCMAudio(next_song_stream_url, **FFMPEG_OPTIONS)
+        next_song_stream_url, headers = await asyncio.to_thread(extract_url_stream, next_song['url'])
+        await asyncio.sleep(2)
+        header_str = ''.join(f'{k}: {v}\r\n' for k, v in headers.items())
+        ffmpeg_opts = {
+            'before_options': (
+                '-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 '
+                f'-headers "{header_str}"'
+            ),
+            'options': '-vn',
+        }
+
+        audio_source = discord.FFmpegPCMAudio(next_song_stream_url, **ffmpeg_opts)
     except (ValueError, Exception) as e:
         logger.exception(f"Error reproducing %s: %s.\nCalling play_next recursively to keep the queue going", next_song['url'], e)
         await ctx.send(f"Erro ao reproduzir a url {next_song['url']}, pulando para o próximo item da fila.")
@@ -221,6 +226,12 @@ if __name__ == "__main__":
         async def ping(ctx: commands.Context):
             """Answers with pong"""
             await ctx.send("Pong!")
+
+        @bot.hybrid_command(name="testaudio", description="temporary test")
+        async def testaudio(ctx: commands.Context):
+            voice_client = ctx.voice_client or await connect_to_vc(ctx)
+            voice_client.play(discord.FFmpegPCMAudio("test.webm", options="-vn"))
+            await ctx.send("Tocando test.webm")
 
         @bot.hybrid_command(name="play", description="Toca uma URL especificada ou coloca ela na fila")
         async def play(ctx: commands.Context, *, query: str):
